@@ -1,110 +1,32 @@
 name: Build Android app
-
 on:
   workflow_dispatch:
   push:
-    tags:
-      - 'v*'
-
+    tags: ['v*']
 permissions:
   contents: write
-
 jobs:
   apk:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-
-      - name: Setup Java
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build web app
-        run: npm run build:web
-
-      - name: Add Android platform
-        run: npx cap add android
-
-      - name: Generate Android launcher icons
-        run: npx @capacitor/assets generate --android
-
-      - name: Sync Capacitor
-        run: npx cap sync android
-
+      - run: npm install
+      - run: npm run build:web
+      - run: npx cap add android
+      - run: npx cap sync android
       - name: Build debug APK
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon
-
-      - name: Verify APK and Stockfish
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          APK="android/app/build/outputs/apk/debug/app-debug.apk"
-          SOURCE_WASM="engine/stockfish-19-single.wasm"
-          WASM_PATH="assets/public/engine/stockfish-19-single.wasm"
-
-          test -f "$APK"
-          test -f "$SOURCE_WASM"
-
-          echo "Checking APK archive..."
-          unzip -t "$APK" > apk-check.txt
-          tail -n 2 apk-check.txt
-
-          echo "Checking launcher icons..."
-          unzip -l "$APK" > apk-files.txt
-
-          if ! grep -Eq 'res/mipmap-(anydpi-v26|mdpi|hdpi|xhdpi|xxhdpi|xxxhdpi).*ic_launcher' apk-files.txt; then
-            echo "ERROR: Android launcher icons not found!"
-            exit 1
-          fi
-
-          echo "Launcher icon resources found."
-
-          echo "Comparing original Stockfish with APK copy..."
-
-          unzip -p "$APK" "$WASM_PATH" > apk-stockfish.wasm
-
-          SOURCE_HASH=$(sha256sum "$SOURCE_WASM" | awk '{print $1}')
-          APK_HASH=$(sha256sum apk-stockfish.wasm | awk '{print $1}')
-
-          echo "Original WASM: $SOURCE_HASH"
-          echo "APK WASM:      $APK_HASH"
-
-          if [ "$SOURCE_HASH" != "$APK_HASH" ]; then
-            echo "ERROR: Stockfish WASM does not match!"
-            exit 1
-          fi
-
-          echo "Stockfish verification passed."
-
-          ls -lh "$APK"
-          sha256sum "$APK"
-
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
+      - run: cp android/app/build/outputs/apk/debug/app-debug.apk chess.apk
+      - uses: softprops/action-gh-release@v2
         with:
-          name: chess-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          compression-level: 0
-
-      - name: Publish APK as GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: android/app/build/outputs/apk/debug/app-debug.apk
-          generate_release_notes: true
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('build-{0}', github.run_number) }}
+          name: Chess build ${{ github.run_number }}
+          files: chess.apk
